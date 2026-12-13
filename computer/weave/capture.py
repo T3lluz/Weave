@@ -72,6 +72,9 @@ class Capture:
             # the pointer left out when the phone draws its own (it moves there the moment the finger does)
             "-bm", "vbr", "-q", quality, "-keyint", "1", "-cursor", "yes" if cursor else "no", "-s", limit,
             "-a", "default_output", "-ac", "aac", "-ab", str(audio_kbps),
+            # a monitor on a GPU that can't encode is encoded on the CPU instead: on t3lluz the
+            # HDMI port is the NVIDIA card's, and the 580 driver's NVENC is older than FFmpeg wants
+            "-fallback-cpu-encoding", "yes",
         ]
         self.on_video, self.on_audio, self.on_exit = on_video, on_audio, on_exit
         self.proc = None
@@ -97,7 +100,9 @@ class Capture:
         try:
             async for line in self.proc.stderr:
                 text = line.decode(errors="replace").strip()
-                if "error" in text.lower():
+                if "trying cpu encoding instead" in text:
+                    print(f"weave: {self.monitor} is encoded on the CPU, its GPU can't")
+                elif "error" in text.lower():
                     self.errors.append(text)
                     del self.errors[:-5]
         except (OSError, ValueError):
