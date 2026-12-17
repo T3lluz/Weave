@@ -1,6 +1,11 @@
 package com.t3lluz.weave.ui.screens.link
 
+import android.Manifest
 import android.content.ClipData
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.t3lluz.weave.ui.util.requestOrOpenSettings
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Build
@@ -433,9 +438,35 @@ fun LinkScreen(
         if (imeHeadingUp) keyView?.hideKeyboard() else keyView?.showKeyboard()
     }
 
+    // The permission dialog pauses the remote. Wait for the same computer to reconnect.
+    var micRequested by remember(config.key) { mutableStateOf(false) }
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (allowed) micRequested = true else toast = "Skydive needs microphone access"
+    }
+    LaunchedEffect(micRequested, resumed, state.status) {
+        if (micRequested && resumed && state.status == LinkStatus.Online) {
+            micRequested = false
+            session.toggleSkydiveMic()
+        }
+    }
+    LaunchedEffect(micRequested) {
+        if (micRequested) {
+            delay(10_000)
+            micRequested = false
+        }
+    }
+
     // Each switch says what it did: the two sounds are easy to mix up.
     val actions = remember(session, laptopName, linkHaptics) {
         LinkActions(
+            skydive = {
+                val permission = Manifest.permission.RECORD_AUDIO
+                if (session.state.value.skydiveMic || context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+                    session.toggleSkydiveMic()
+                } else {
+                    context.requestOrOpenSettings(permission) { micPermission.launch(permission) }
+                }
+            },
             laptopSound = { on ->
                 session.setLaptopSound(on)
                 toast = if (on) "$laptopName's sound plays here now" else "$laptopName's sound stays on $laptopName"
@@ -551,6 +582,7 @@ fun LinkScreen(
 
 /** The switches that tell you what they did, shared by the dock, the glass panel and the sheet. */
 internal class LinkActions(
+    val skydive: () -> Unit,
     val laptopSound: (Boolean) -> Unit,
     val phoneAudio: (Boolean) -> Unit,
     val sendClipboard: () -> Unit,
@@ -746,6 +778,10 @@ private fun Upright(
                     if (state.laptopSound) "Laptop's sound plays here" else "Play the laptop's sound here", LinkSoundTone, middle, Modifier.weight(1f),
                     on = state.laptopSound, switch = true,
                 ) { actions.laptopSound(!state.laptopSound) }
+                if ("skydive" in state.caps) {
+                    DockTile(AppIcons.Mic, "Phone mic for Skydive", LinkSoundTone, middle, Modifier.weight(1f),
+                        on = state.skydiveMic, switch = true, onClick = actions.skydive)
+                }
                 Box(Modifier.weight(1f)) {
                     DockTile(AppIcons.ClipboardSwap, "Clipboard", LinkClipboardTone, middle, Modifier.fillMaxWidth()) { clipMenu = true }
                     DropdownMenu(expanded = clipMenu, onDismissRequest = { clipMenu = false }, modifier = Modifier.background(Surface)) {
@@ -830,7 +866,8 @@ private fun Sideways(
         val holes = cameraHoles()
         // with no picture to touch, the whole phone is the trackpad, and the panel is a control short
         val touchable = config.showPicture || !state.canHidePicture
-        val unfolded = PANEL_BUTTON * (if (touchable) 7 else 6) + PANEL_DIVIDER * 2 + PANEL_BUBBLE
+        val buttons = (if (touchable) 7 else 6) + (if ("skydive" in state.caps) 1 else 0)
+        val unfolded = PANEL_BUTTON * buttons + PANEL_DIVIDER * 2 + PANEL_BUBBLE
         val field = remember(constraints.maxWidth, constraints.maxHeight, holes, unfolded, density) {
             with(density) {
                 PanelField(
@@ -929,6 +966,14 @@ private fun Sideways(
                             actions.laptopSound(!state.laptopSound)
                         }
                     })
+                    if ("skydive" in state.caps) {
+                        add("mic" to @Composable {
+                            PanelButton(4, AppIcons.Mic, "Skydive", LinkSoundTone, on = state.skydiveMic, switch = true) {
+                                used++
+                                actions.skydive()
+                            }
+                        })
+                    }
                     add("line2" to @Composable { PanelDivider() })
                     add("play" to @Composable { PanelButton(4, AppIcons.Play, "Play") { used++; session.media("play") } })
                     add("quieter" to @Composable { PanelButton(5, AppIcons.VolumeLow, "Quieter") { used++; session.media("voldown") } })

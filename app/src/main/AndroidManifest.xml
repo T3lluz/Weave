@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Whether a VPN (Tailscale) is up, and wifi or cell for the laptop's dashboard page -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- The laptop's sound: raise a zeroed media volume, pin it to the speaker -->

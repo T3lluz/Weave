@@ -83,6 +83,8 @@ data class LinkState(
     val videoError: String? = null,
     /** The laptop's sound plays on this phone. */
     val laptopSound: Boolean = false,
+    /** The laptop routed this phone's mic into its live Skydive session. */
+    val skydiveMic: Boolean = false,
     /** This phone's sound plays on the laptop. */
     val phoneAudio: Boolean = false,
     val pingMs: Int? = null,
@@ -199,6 +201,7 @@ class LinkSession @Inject constructor(
     private class Line(val generation: Int, /** The key of the computer it is to. */ val key: String) {
         @Volatile var socket: Socket? = null
         val outbox = LinkedBlockingQueue<ByteArray>()
+        var mic: SkydiveMic? = null
 
         /**
          * Connected, with its hello first in the queue: only from here is anything else taken.
@@ -252,6 +255,10 @@ class LinkSession @Inject constructor(
     }
 
     private fun close(ln: Line?) {
+        synchronized(lines) {
+            ln?.mic?.stopped = true
+            ln?.mic = null
+        }
         try {
             ln?.socket?.close()
         } catch (_: IOException) {
@@ -327,7 +334,7 @@ class LinkSession @Inject constructor(
             val grace = droppedAt > 0 && now - droppedAt < RECONNECT_GRACE_MS && !noVpn
             _state.update {
                 it.copy(
-                    status = if (grace) LinkStatus.Reconnecting else LinkStatus.Failed,
+                    skydiveMic = false, status = if (grace) LinkStatus.Reconnecting else LinkStatus.Failed,
                     failure = plain(reason, noVpn), tailscaleOff = noVpn,
                 )
             }
@@ -452,6 +459,30 @@ class LinkSession @Inject constructor(
     /** [ln] is the connection the message came in on. */
     private fun onMessage(m: JSONObject, ln: Line) {
         when (m.optString("t")) {
+            "skydive" -> synchronized(lines) {
+                val mic = ln.mic ?: return
+                if (line !== ln || mic.id != m.optLong("id")) return
+                if (!m.optBoolean("on")) {
+                    stopMic(ln)
+                    _events.tryEmit(LinkEvent.Toast(m.optString("error", "Skydive microphone stopped")))
+                } else if (!_state.value.skydiveMic) {
+                    _state.update { it.copy(skydiveMic = true) }
+                    _events.tryEmit(LinkEvent.Toast("Skydive is using this phone's mic"))
+                    mic.start(send = { bytes ->
+                        synchronized(lines) {
+                            // Never let speech build up behind a stalled socket.
+                            if (ln.mic === mic && ln.outbox.size < 6) ln.outbox.offer(bytes)
+                        }
+                    }, failed = {
+                        synchronized(lines) {
+                            if (line === ln && ln.mic === mic) {
+                                stopMic(ln)
+                                _events.tryEmit(LinkEvent.Toast("Couldn't use this phone's microphone"))
+                            }
+                        }
+                    })
+                }
+            }
             "pending" -> {
                 // the laptop asks its owner and says nothing for up to two minutes meanwhile; one
                 // that went to sleep never answers, and Android's keepalive would wait hours
@@ -719,6 +750,29 @@ class LinkSession @Inject constructor(
     }
 
     private fun sendJson(o: JSONObject) = send(o.toString())
+
+    fun toggleSkydiveMic() {
+        synchronized(lines) {
+            val ln = line ?: return
+            if (ln.mic != null) return stopMic(ln)
+            if (!ln.open || state.value.status != LinkStatus.Online || "skydive" !in state.value.caps) return
+            val mic = SkydiveMic(System.nanoTime())
+            ln.mic = mic
+            ln.outbox.offer(frame("""{"t":"skydive","on":true,"id":${mic.id}}"""))
+        }
+    }
+
+    fun stopSkydiveMic() {
+        synchronized(lines) { line?.let(::stopMic) }
+    }
+
+    private fun stopMic(ln: Line) {
+        val mic = ln.mic ?: return
+        mic.stopped = true
+        ln.mic = null
+        ln.outbox.offer(frame("""{"t":"skydive","on":false,"id":${mic.id}}"""))
+        _state.update { it.copy(skydiveMic = false) }
+    }
 
     /** Measures the round trip; the screen calls it every few seconds while it is in front. The last one rides along, for the laptop's dashboard. */
     fun ping() {

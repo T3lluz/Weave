@@ -76,6 +76,14 @@ Settings live in `~/.config/weave/config.json` on Linux and `%APPDATA%\Weave\con
 | The phone's sound and screen on the computer | yes | not yet |
 | Sound that follows the earbuds to the phone (a lab) | yes | not yet |
 
+## Use the phone mic with Skydive
+
+On Linux with the Freefall Skydive tray, connect Skydive and leave its mic unmuted. In Weave, tap the microphone in the dock or **Skydive** in the full-screen controls. Allow microphone access the first time. Wait for the tile to light up before speaking. You can keep watching the desktop and using the trackpad while you talk.
+
+Tap again or leave the remote to return Skydive to its previous mic. **Skydive keeps running and can hear that mic again.** To end the session, disconnect Skydive in the PC tray. If Weave loses the connection, reconnect and tap the mic again.
+
+Weave uses the existing `freefall-skydive.service` session and needs PipeWire with `pw-cat` and `pactl`. Only Skydive's recording stream switches. The computer's default input stays the same. When away, keep the PC awake and use Tailscale on both devices.
+
 ## Sound that follows the earbuds
 
 A lab, off until the app turns it on (Settings, Labs). Bluetooth earbuds reach some ten metres from the computer; a phone in your pocket reaches the computer from anywhere. So when the earbuds' link to the computer gets weak, the phone takes them over and plays the computer's sound, and the computer goes silent. Back in reach, the computer takes them back.

@@ -43,6 +43,11 @@ class MainActivity : ComponentActivity() {
     // the remote's own model (the screen gets the same one): a pairing link goes straight to it
     private val link: LinkViewModel by viewModels()
 
+    override fun onStop() {
+        if (!isChangingConfigurations) link.session.stopSkydiveMic()
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

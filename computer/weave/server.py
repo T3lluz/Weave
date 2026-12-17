@@ -4,6 +4,7 @@ Wire format on the link (TCP): one byte of kind, four bytes of length, then the 
   1  JSON, both ways
   2  video for the phone: flags, 8 bytes of pts (ms), H.264 Annex B
   3  audio for the phone: flags, 8 bytes of pts (ms), AAC
+  4  phone mic for Skydive: mono s16le PCM at 16 kHz, up to 20 ms
 Flag 1 is a keyframe, flag 2 is decoder setup (SPS/PPS, or AAC's AudioSpecificConfig).
 """
 
@@ -19,14 +20,14 @@ import socket
 import struct
 import time
 
-from . import __version__, discovery, local, pairing
+from . import __version__, discovery, local, pairing, skydive
 from .capture import CONFIG, KEY
 from .config import Store, apply_patch, load, settings_of
 from .dashboard import Dashboard
 from .desk import Capture, Injector, Phone, Roam, SoundCapture, catalog, hypr, shell
 from .proc import run
 
-JSON, VIDEO, AUDIO = 1, 2, 3
+JSON, VIDEO, AUDIO, MIC = 1, 2, 3, 4
 TAILNET = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
 # Behind this much unsent video the phone is on a slow link: skip to the next keyframe. The
 # limit follows the stream's keyframes (40 KB on Light, 350 KB on Sharp): a few frames' worth.
@@ -830,7 +831,9 @@ class Session:
                 self.cut = True
                 asyncio.create_task(self.close())
                 return
-        if t == "m":
+        if t == "skydive":
+            await d.mic.request(self, msg)
+        elif t == "m":
             inj.move(float(msg.get("dx", 0)), float(msg.get("dy", 0)))
             if "s" in msg:
                 self.moves.append((int(msg["s"]), time.monotonic()))
@@ -968,6 +971,8 @@ class Session:
                 if size > 8_000_000:
                     break
                 body = await self.reader.readexactly(size)
+                if kind == MIC and self.authorized and not (self.quiet or self.roam or self.closed or self.replaced):
+                    d.mic.feed(self, body)
                 if kind != JSON:
                     continue
                 try:
@@ -995,6 +1000,8 @@ class Session:
             self.pointer_task.cancel()
         if self.clip_task:
             self.clip_task.cancel()
+        if getattr(self.daemon, "mic", None):
+            await self.daemon.mic.stop(self)
         await self.set_video(False)
         if self.roam:
             if self.authorized and self.daemon.roam:
@@ -1022,6 +1029,7 @@ class Session:
 class Daemon:
     def __init__(self):
         self.cfg = load()
+        self.mic = skydive.SkydiveMic()
         self.devices = Store("devices.json", {})
         self.sessions: set[Session] = set()
         # whether weave took the laptop's pointer out of the screen image (hardware pointers) for a
@@ -1156,7 +1164,8 @@ class Daemon:
             "monitors": monitor_list(mons),
             # what this weave can do beyond the first version, for the phone to offer
             # a touchpad of its own for the phone's fingers, where the system gives one
-            "caps": [*shell.CAPS, *(["touchpad"] if getattr(getattr(self, "injector", None), "pad", None) else []),
+            "caps": [*shell.CAPS, *(["skydive"] if skydive.available() else []),
+                     *(["touchpad"] if getattr(getattr(self, "injector", None), "pad", None) else []),
                      # the earbuds can go over to the phone when they get out of reach (roam.py)
                      *(["roam"] if roam else []),
                      # one screen's edges lead to its other workspaces ("spaces", "workspace")

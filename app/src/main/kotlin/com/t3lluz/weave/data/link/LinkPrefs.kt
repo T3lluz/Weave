@@ -304,6 +304,7 @@ object LinkProtocol {
     const val JSON = 1
     const val VIDEO = 2
     const val AUDIO = 3
+    const val MIC = 4
 
     /** Frame flags. */
     const val KEY = 1
